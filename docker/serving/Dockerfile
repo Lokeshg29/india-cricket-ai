@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements-lock.txt
 
 COPY src/ src/
 COPY data/ data/
+COPY models/cricket/ models/cricket/
 
 EXPOSE 8000
 

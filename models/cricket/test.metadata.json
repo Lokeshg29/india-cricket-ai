@@ -1,0 +1,39 @@
+{
+  "format": "TEST",
+  "model_type": "StandardScaler + LogisticRegression + sigmoid calibration",
+  "model_version": "cricket-history-logreg-sigmoid-v1-test",
+  "feature_version": "cricsheet-pre-match-v1",
+  "training_timestamp": "2026-10-07T11:26:54.791548+00:00",
+  "training_data_source": "Cricsheet India men's international matches",
+  "training_data_range": {
+    "from": "2001-12-19",
+    "to": "2026-08-23"
+  },
+  "training_matches": 219,
+  "features": [
+    "india_elo_pre",
+    "opponent_elo_pre",
+    "elo_diff",
+    "india_recent_win_rate",
+    "h2h_india_win_rate",
+    "h2h_matches_before",
+    "india_batting_average",
+    "opponent_batting_average",
+    "india_bowling_average",
+    "opponent_bowling_average",
+    "india_first_innings_runs",
+    "opponent_first_innings_runs",
+    "draw_tendency"
+  ],
+  "evaluation_metrics": {
+    "accuracy": 0.44025157232704404,
+    "precision": null,
+    "recall": null,
+    "f1": null,
+    "macro_f1": 0.3049725851340231,
+    "log_loss": 1.2160168794395319,
+    "brier": 0.6418633770087571
+  },
+  "evaluation_status": "EVALUATED",
+  "evaluation_timestamp": "2026-10-07T11:26:54.828547+00:00"
+}

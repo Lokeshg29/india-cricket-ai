@@ -11,5 +11,11 @@ data/live/*
 data/monitoring/*.html
 /models/cricket/*.joblib
 /models/cricket/*.metadata.json
+!/models/cricket/test.joblib
+!/models/cricket/odi.joblib
+!/models/cricket/t20i.joblib
+!/models/cricket/test.metadata.json
+!/models/cricket/odi.metadata.json
+!/models/cricket/t20i.metadata.json
 .vercel
 reports/preview/
