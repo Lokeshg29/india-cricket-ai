@@ -4,6 +4,8 @@
 
 The dashboard uses React 19, Next.js App Router, TypeScript, Tailwind CSS 4, custom CSS, Framer Motion (already installed), and Recharts. This phase added no dependencies.
 
+The site typography is also configured in `dashboard/src/app/globals.css`: its sans-serif stack prefers Avenir Next, Segoe UI, or the operating system's default sans-serif, and its monospace stack prefers Cascadia Code, SFMono-Regular, or Consolas. These are system-font fallbacks, so the browser uses an installed font and the production build does not need to fetch Google Fonts. The exact face can vary slightly between devices.
+
 ## Files and structure
 
 Phase 1B updated `dashboard/src/app/page.tsx`, `components/Hero.tsx`, `components/IndiaNightMap.tsx`, `components/Nav.tsx`, `components/cricket/PredictionCards.tsx`, `components/ResultCards.tsx`, `components/cricket/Panels.tsx`, `app/globals.css`, and `lib/site.ts`. These files handle the homepage composition, hero and map, navigation, match/prediction presentation, and shared visual styles. No route data or backend files changed.

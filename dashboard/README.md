@@ -18,7 +18,7 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The dashboard's sans-serif and monospace font stacks are declared in `src/app/globals.css`. They use locally installed system fonts with generic fallbacks, so production builds do not need to download fonts from Google Fonts.
 
 ## Learn More
 
