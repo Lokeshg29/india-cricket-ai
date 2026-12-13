@@ -15,7 +15,7 @@ from src.sports.cricket.fixtures import (
 
 
 NOW = datetime(2026, 10, 18, 12, tzinfo=timezone.utc)
-REGISTRY_CHECK_NOW = datetime(2026, 11, 25, 0, tzinfo=timezone.utc)
+REGISTRY_CHECK_NOW = datetime(2026, 12, 13, 14, 35, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -117,20 +117,37 @@ def test_registry_excludes_past_and_stale_entries(registry_dir):
     assert [row["match_id"] for row in response["fixtures"]] == ["upcoming-fixture"]
 
 
-def test_checked_in_registry_has_only_the_current_bcci_verified_test():
+def test_checked_in_registry_contains_only_recently_verified_future_bcci_fixtures():
     registry = Path(__file__).resolve().parents[1] / "data" / "cricket" / "verified_fixtures.json"
     response = VerifiedFixtureRegistry(registry, now_fn=lambda: REGISTRY_CHECK_NOW).upcoming()
 
+    expected_ids = {
+        "registry-india-sri-lanka-odi-2026-12-16-2",
+        "registry-india-sri-lanka-odi-2026-12-19-3",
+        "registry-india-sri-lanka-t20i-2026-12-22-1",
+        "registry-india-sri-lanka-t20i-2026-12-24-2",
+        "registry-india-sri-lanka-t20i-2026-12-27-3",
+        "registry-india-zimbabwe-odi-2027-01-03-1",
+        "registry-india-zimbabwe-odi-2027-01-06-2",
+        "registry-india-zimbabwe-odi-2027-01-09-3",
+        "registry-india-australia-test-2027-01-21-1",
+        "registry-india-australia-test-2027-01-29-2",
+        "registry-india-australia-test-2027-02-11-3",
+        "registry-india-australia-test-2027-02-19-4",
+        "registry-india-australia-test-2027-02-27-5",
+    }
+    fixtures = response["fixtures"]
+
     assert response["status"] == "available"
-    assert len(response["fixtures"]) == 1
-    test_match = response["fixtures"][0]
-    assert test_match["match_id"] == "registry-india-new-zealand-test-2026-11-27-2"
-    assert test_match["teams"] == ["India", "New Zealand"]
-    assert test_match["format"] == "TEST"
-    assert test_match["start_time"] == "2026-11-26T22:00:00+00:00"
-    assert test_match["venue"] == "Hagley Oval, Christchurch"
-    assert test_match["source_url"] == "https://www.bcci.tv/matches/242119/new-zealand-vs-india"
-    assert test_match["verification_status"] == "verified"
+    assert {item["match_id"] for item in fixtures} == expected_ids
+    assert len(fixtures) == 13
+    assert {fmt: sum(item["format"] == fmt for item in fixtures) for fmt in ("TEST", "ODI", "T20I")} == {
+        "TEST": 5, "ODI": 5, "T20I": 3,
+    }
+    assert all(datetime.fromisoformat(item["start_time"]) > REGISTRY_CHECK_NOW for item in fixtures)
+    assert all(item["verified_at"] == "2026-12-13T14:34:22+00:00" for item in fixtures)
+    assert all(item["verification_status"] == "verified" for item in fixtures)
+    assert all(item["source_url"].startswith("https://www.bcci.tv/") for item in fixtures)
 
 
 def test_unavailable_provider_keeps_empty_state():
