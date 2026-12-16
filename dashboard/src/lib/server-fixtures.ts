@@ -77,6 +77,7 @@ export async function getFixtureFeed(): Promise<FixtureFeed> {
       data_source: payload.source as string,
       source_url: item.source_url as string,
       verified_at: item.verified_at as string,
+      verification_status: "verified" as const,
     }));
     if (fixtures.length === 0) return unavailable("No fresh verified fixtures are available.");
     return { status: "available", source: payload.source, reason: null, fixtures };

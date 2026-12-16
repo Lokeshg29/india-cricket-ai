@@ -34,6 +34,7 @@ export type Upcoming = {
   data_source?: string;
   source_url?: string;
   verified_at?: string;
+  verification_status?: "verified" | "unverified" | "rejected";
 };
 
 export type LedgerRow = {

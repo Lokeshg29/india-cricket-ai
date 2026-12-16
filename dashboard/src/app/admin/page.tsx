@@ -6,7 +6,7 @@ import Nav from "@/components/Nav";
 import Footer from "@/components/Footer";
 import { PRODUCT_NAME } from "@/lib/site";
 import { getFixtureFeed } from "@/lib/server-fixtures";
-import { getAdminDataQuality, statusGeneratedAt } from "@/lib/admin-status";
+import { getAdminDataQuality, getAdminFixtureRows, statusGeneratedAt } from "@/lib/admin-status";
 import { formatIstDateTime } from "@/lib/datetime";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +21,7 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
 export default async function AdminPage() {
   const formats = allFormats();
   const fixtureFeed = await getFixtureFeed();
+  const fixtureRows = getAdminFixtureRows(fixtureFeed);
   const currentDataQuality = getAdminDataQuality(dataQuality, fixtureFeed);
   const generatedAt = statusGeneratedAt();
   return (
@@ -64,7 +65,58 @@ export default async function AdminPage() {
       </section>
 
       <section className="py-8">
-        <SectionHeading eyebrow="2 · Models" title="Model & Prediction Status by Format" />
+        <SectionHeading eyebrow="2 · Fixtures" title="Upcoming Fixture Verification" />
+        <Card title={`Verified fixture records · ${fixtureRows.length}`}>
+          <p className="mb-4 text-xs text-foreground/55">
+            Source: {fixtureFeed.source ?? "Unavailable"}. Only future fixtures that pass verification and freshness checks appear here.
+          </p>
+          {fixtureRows.length === 0 ? (
+            <p role="status" className="text-sm text-foreground/65">
+              {fixtureFeed.reason ?? "No eligible verified upcoming fixtures are available."}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] border-collapse text-left text-sm">
+                <thead className="border-b border-card-border font-mono text-[10px] uppercase tracking-[0.12em] text-foreground/45">
+                  <tr>
+                    <th className="px-3 py-2">Fixture</th>
+                    <th className="px-3 py-2">Format</th>
+                    <th className="px-3 py-2">Start · IST</th>
+                    <th className="px-3 py-2">Venue</th>
+                    <th className="px-3 py-2">Status</th>
+                    <th className="px-3 py-2">Verified at · IST</th>
+                    <th className="px-3 py-2">Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fixtureRows.map((fixture) => (
+                    <tr key={fixture.match_id} className="border-b border-card-border/60 text-foreground/75">
+                      <td className="px-3 py-3 font-medium">India vs {fixture.opponent}</td>
+                      <td className="px-3 py-3 font-mono">{fixture.format}</td>
+                      <td className="px-3 py-3">{formatIstDateTime(fixture.start_time ?? fixture.date)}</td>
+                      <td className="px-3 py-3">{fixture.venue}</td>
+                      <td className="px-3 py-3">
+                        {fixture.status ?? "scheduled"} · {fixture.verification_status ?? "verified"}
+                      </td>
+                      <td className="px-3 py-3">{formatIstDateTime(fixture.verified_at)}</td>
+                      <td className="px-3 py-3">
+                        {fixture.source_url ? (
+                          <a href={fixture.source_url} target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">
+                            Official source
+                          </a>
+                        ) : "Unavailable"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </section>
+
+      <section className="py-8">
+        <SectionHeading eyebrow="3 · Models" title="Model & Prediction Status by Format" />
         <div className="grid gap-4 md:grid-cols-3">
           {formats.map((f) => {
             const reg = modelRegistry.find((m) => m.format === f.format.toUpperCase());
@@ -87,7 +139,7 @@ export default async function AdminPage() {
       </section>
 
       <section className="py-8">
-        <SectionHeading eyebrow="3 · Training & Drift" title="Training Status and Data Drift" />
+        <SectionHeading eyebrow="4 · Training & Drift" title="Training Status and Data Drift" />
         <div className="grid gap-4 md:grid-cols-2">
           <Card title="Training">
             <div className="font-mono text-sm text-foreground/75">

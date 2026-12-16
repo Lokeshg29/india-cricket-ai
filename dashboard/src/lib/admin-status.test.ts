@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { getAdminDataQuality, statusGeneratedAt } from "./admin-status.ts";
+import { getAdminDataQuality, getAdminFixtureRows, statusGeneratedAt } from "./admin-status.ts";
 
 const baseQuality = {
   checks: [
@@ -32,4 +32,33 @@ test("keeps the fixture feed unavailable when the backend or verified fixture li
 
 test("uses the current generated timestamp in ISO UTC form", () => {
   assert.equal(statusGeneratedAt(new Date("2026-10-21T12:34:56.000Z")), "2026-10-21T12:34:56.000Z");
+});
+
+test("shows fixture records only when the validated feed is available", () => {
+  const fixture = {
+    match_id: "verified-odi-1",
+    opponent: "Australia",
+    venue: "Adelaide",
+    venue_type: "International",
+    date: "2027-01-01",
+    format: "ODI",
+    probabilities: null,
+    confidence: null,
+    explanation: [],
+    explanation_method: "unavailable",
+    data_label: "VERIFIED FIXTURE" as const,
+    verification_status: "verified" as const,
+  };
+  assert.deepEqual(getAdminFixtureRows({
+    status: "available",
+    source: "Supabase cricket fixture database",
+    reason: null,
+    fixtures: [fixture],
+  }), [fixture]);
+  assert.deepEqual(getAdminFixtureRows({
+    status: "unavailable",
+    source: null,
+    reason: "Fixture source unavailable",
+    fixtures: [fixture],
+  }), []);
 });
