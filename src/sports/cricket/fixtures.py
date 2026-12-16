@@ -1,9 +1,9 @@
-"""Validation and server-side access for the manually verified fixture registry."""
+"""Validation and server-side access for verified cricket fixtures."""
 
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from threading import Lock
 import time
-from typing import Protocol
+from typing import Callable, Protocol
 from urllib.parse import urlparse
 
 LOGGER = logging.getLogger(__name__)
@@ -41,10 +41,17 @@ def _unavailable(reason: str) -> dict:
 
 
 class FixtureFeedCache:
-    """Process-local cache; avoids re-reading/re-validating the registry per request."""
+    """Process-local cache whose lifetime cannot outlast fixture verification freshness."""
 
-    def __init__(self, *, clock=time.monotonic, minimum_ttl_seconds: int = 3600):
+    def __init__(
+        self,
+        *,
+        clock=time.monotonic,
+        wall_clock=lambda: datetime.now(timezone.utc),
+        minimum_ttl_seconds: int = 3600,
+    ):
         self._clock = clock
+        self._wall_clock = wall_clock
         self._minimum_ttl_seconds = minimum_ttl_seconds
         self._lock = Lock()
         self._provider_name: str | None = None
@@ -64,8 +71,33 @@ class FixtureFeedCache:
                 retry_after = 0
             self._provider_name = provider.name
             self._value = deepcopy(value)
-            self._expires_at = now + max(self._minimum_ttl_seconds, retry_after)
+            ttl = max(self._minimum_ttl_seconds, retry_after)
+            if isinstance(value, dict) and value.get("status") == "available":
+                fixtures = value.get("fixtures")
+                if isinstance(fixtures, list) and fixtures:
+                    try:
+                        checked_at = self._wall_clock().astimezone(timezone.utc)
+                        deadlines = [
+                            _parse_aware(row["verified_at"], "verification timestamp").astimezone(timezone.utc)
+                            + timedelta(days=7)
+                            for row in fixtures
+                        ]
+                        # Expire one second early so clock granularity or request
+                        # latency cannot carry a cached record past its deadline.
+                        freshness_ttl = max(0, int((min(deadlines) - checked_at).total_seconds()) - 1)
+                        ttl = min(ttl, freshness_ttl)
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        # A malformed cache value must not receive a long lifetime.
+                        ttl = 0
+            self._expires_at = now + ttl
             return deepcopy(value)
+
+    def clear(self) -> None:
+        """Invalidate the cached feed after source configuration or data changes."""
+        with self._lock:
+            self._provider_name = None
+            self._expires_at = 0.0
+            self._value = None
 
 
 def _parse_aware(value: object, field: str) -> datetime:
@@ -188,12 +220,83 @@ class VerifiedFixtureRegistry:
         }
 
 
+class SupabaseFixtureProvider:
+    """Use Supabase when readable; use JSON only when the database is unavailable."""
+
+    name = "supabase-cricket-fixtures"
+
+    def __init__(
+        self,
+        *,
+        fetch_rows: Callable[[], tuple[list[dict], bool]],
+        fallback: FixtureProvider | None = None,
+        now_fn: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ):
+        self.fetch_rows = fetch_rows
+        self.fallback = fallback or VerifiedFixtureRegistry()
+        self.now_fn = now_fn
+
+    def upcoming(self) -> dict:
+        try:
+            rows, read_succeeded = self.fetch_rows()
+        except Exception as exc:
+            LOGGER.warning("Supabase fixture provider unavailable (%s)", type(exc).__name__)
+            return self.fallback.upcoming()
+
+        if not read_succeeded or not isinstance(rows, list):
+            return self.fallback.upcoming()
+
+        now = self.now_fn()
+        id_counts: dict[str, int] = {}
+        for row in rows:
+            fixture_id = row.get("id") if isinstance(row, dict) else None
+            if isinstance(fixture_id, str):
+                id_counts[fixture_id] = id_counts.get(fixture_id, 0) + 1
+
+        fixtures = []
+        for index, row in enumerate(rows):
+            try:
+                if isinstance(row, dict) and isinstance(row.get("id"), str) and id_counts.get(row["id"], 0) > 1:
+                    raise ValueError("duplicate fixture ID")
+                fixtures.append(
+                    normalize_fixture(
+                        row,
+                        source="Supabase cricket_fixtures",
+                        now=now,
+                        max_age_days=7,
+                    )
+                )
+            except ValueError as exc:
+                LOGGER.warning("Ignoring Supabase fixture row %s: %s", index, exc)
+
+        fixtures.sort(key=lambda item: item["start_time"])
+        if not fixtures:
+            return _unavailable("No eligible verified future fixtures are listed in Supabase.")
+        return {
+            "status": "available",
+            "data_label": "VERIFIED FIXTURE",
+            "source": "Supabase cricket fixture database",
+            "fixtures": fixtures,
+            "checked_at": now.astimezone(timezone.utc).isoformat(),
+            "reason": None,
+        }
+
+
 def get_fixture_provider() -> FixtureProvider:
     path = os.environ.get("CRICKET_FIXTURE_REGISTRY_PATH")
-    return VerifiedFixtureRegistry(path) if path else VerifiedFixtureRegistry()
+    if path:
+        return VerifiedFixtureRegistry(path)
+    from src.ingestion.supabase_store import fetch_cricket_fixtures
+
+    return SupabaseFixtureProvider(fetch_rows=fetch_cricket_fixtures)
 
 
 _fixture_feed_cache = FixtureFeedCache()
+
+
+def invalidate_fixture_feed_cache() -> None:
+    """Clear the process-local cache after a source or fixture data change."""
+    _fixture_feed_cache.clear()
 
 
 def get_fixture_feed() -> dict:

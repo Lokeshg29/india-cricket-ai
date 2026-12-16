@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -7,6 +7,7 @@ import pytest
 
 from src.sports.cricket.fixtures import (
     FixtureFeedCache,
+    SupabaseFixtureProvider,
     UnavailableFixtureProvider,
     VerifiedFixtureRegistry,
     normalize_fixture,
@@ -117,6 +118,126 @@ def test_registry_excludes_past_and_stale_entries(registry_dir):
     assert [row["match_id"] for row in response["fixtures"]] == ["upcoming-fixture"]
 
 
+def test_supabase_successful_read_returns_normalized_verified_fixtures():
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([fixture(id="supabase-odi")], True),
+        now_fn=lambda: NOW,
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "available"
+    assert response["source"] == "Supabase cricket fixture database"
+    assert response["fixtures"][0]["match_id"] == "supabase-odi"
+    assert response["fixtures"][0]["fixture_source"] == "VERIFIED_FIXTURE_REGISTRY"
+    assert response["fixtures"][0]["data_label"] == "VERIFIED FIXTURE"
+    assert response["fixtures"][0]["data_source"] == "Supabase cricket_fixtures"
+
+
+def test_supabase_successful_empty_read_does_not_resurrect_json_fixtures():
+    class Fallback:
+        name = "json-fallback"
+
+        def upcoming(self):
+            raise AssertionError("JSON fallback must not run after a successful empty database read")
+
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([], True), fallback=Fallback(), now_fn=lambda: NOW
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "unavailable"
+    assert response["fixtures"] == []
+    assert "Supabase" in response["reason"]
+
+
+def test_supabase_unavailable_read_uses_existing_json_registry(registry_dir):
+    registry = registry_dir / "registry.json"
+    registry.write_text(json.dumps({
+        "schema_version": 1,
+        "verification_max_age_days": 7,
+        "fixtures": [fixture(id="json-fallback-odi")],
+    }))
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([], False),
+        fallback=VerifiedFixtureRegistry(registry, now_fn=lambda: NOW),
+        now_fn=lambda: NOW,
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "available"
+    assert response["source"] == "Verified fixture registry"
+    assert [row["match_id"] for row in response["fixtures"]] == ["json-fallback-odi"]
+
+
+def test_missing_supabase_configuration_uses_json_fallback(registry_dir, monkeypatch):
+    from src.ingestion import supabase_store
+
+    registry = registry_dir / "registry.json"
+    registry.write_text(json.dumps({
+        "schema_version": 1,
+        "verification_max_age_days": 7,
+        "fixtures": [fixture(id="missing-config-fallback")],
+    }))
+    monkeypatch.setattr(supabase_store, "SUPABASE_URL", None)
+    monkeypatch.setattr(supabase_store, "SUPABASE_KEY", None)
+    supabase_store._client.cache_clear()
+    try:
+        provider = SupabaseFixtureProvider(
+            fetch_rows=supabase_store.fetch_cricket_fixtures,
+            fallback=VerifiedFixtureRegistry(registry, now_fn=lambda: NOW),
+            now_fn=lambda: NOW,
+        )
+        response = provider.upcoming()
+    finally:
+        supabase_store._client.cache_clear()
+
+    assert response["status"] == "available"
+    assert [row["match_id"] for row in response["fixtures"]] == ["missing-config-fallback"]
+
+
+def test_supabase_invalid_rows_are_excluded_while_valid_rows_remain():
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([fixture(id="invalid", format="IPL"), fixture(id="valid")], True),
+        now_fn=lambda: NOW,
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "available"
+    assert [row["match_id"] for row in response["fixtures"]] == ["valid"]
+
+
+def test_supabase_stale_verification_is_excluded():
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([fixture(id="stale", verified_at="2026-10-01T10:00:00Z")], True),
+        now_fn=lambda: NOW,
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "unavailable"
+    assert response["fixtures"] == []
+
+
+def test_supabase_duplicate_ids_are_excluded_without_affecting_other_rows():
+    provider = SupabaseFixtureProvider(
+        fetch_rows=lambda: ([
+            fixture(id="duplicate"),
+            fixture(id="duplicate", teams=["India", "Australia"]),
+            fixture(id="unique"),
+        ], True),
+        now_fn=lambda: NOW,
+    )
+
+    response = provider.upcoming()
+
+    assert response["status"] == "available"
+    assert [row["match_id"] for row in response["fixtures"]] == ["unique"]
+
+
 def test_checked_in_registry_contains_only_recently_verified_future_bcci_fixtures():
     registry = Path(__file__).resolve().parents[1] / "data" / "cricket" / "verified_fixtures.json"
     response = VerifiedFixtureRegistry(registry, now_fn=lambda: REGISTRY_CHECK_NOW).upcoming()
@@ -178,4 +299,57 @@ def test_fixture_feed_cache_limits_refreshes():
     assert provider.calls == 1
     now[0] += 2
     cache.get(provider)
+    assert provider.calls == 2
+
+
+def test_fixture_feed_cache_can_be_invalidated_immediately():
+    class CountingProvider:
+        name = "cache-invalidation-test"
+
+        def __init__(self):
+            self.calls = 0
+
+        def upcoming(self):
+            self.calls += 1
+            return {"status": "available", "fixtures": [], "generation": self.calls}
+
+    provider = CountingProvider()
+    cache = FixtureFeedCache(clock=lambda: 100.0)
+    assert cache.get(provider)["generation"] == 1
+    cache.clear()
+    assert cache.get(provider)["generation"] == 2
+
+
+def test_fixture_feed_cache_expires_at_earliest_seven_day_verification_deadline():
+    wall_now = [datetime(2026, 10, 20, 10, tzinfo=timezone.utc)]
+    monotonic_now = [100.0]
+    verified_at = (wall_now[0] - timedelta(days=7) + timedelta(hours=1)).isoformat()
+
+    class ExpiringProvider:
+        name = "verification-deadline-provider"
+
+        def __init__(self):
+            self.calls = 0
+
+        def upcoming(self):
+            self.calls += 1
+            if wall_now[0] - datetime.fromisoformat(verified_at) > timedelta(days=7):
+                return {"status": "unavailable", "fixtures": []}
+            return {
+                "status": "available",
+                "fixtures": [{"verified_at": verified_at}],
+            }
+
+    provider = ExpiringProvider()
+    cache = FixtureFeedCache(
+        clock=lambda: monotonic_now[0],
+        wall_clock=lambda: wall_now[0],
+    )
+
+    assert cache.get(provider)["status"] == "available"
+    # The ordinary one-hour cache lifetime is shortened to just before the
+    # fixture's seven-day freshness deadline.
+    monotonic_now[0] += 3601
+    wall_now[0] += timedelta(hours=1, seconds=1)
+    assert cache.get(provider)["status"] == "unavailable"
     assert provider.calls == 2

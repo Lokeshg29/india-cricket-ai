@@ -132,6 +132,37 @@ def fetch_match_predictions() -> list[dict]:
         return []
 
 
+def fetch_cricket_fixtures() -> tuple[list[dict], bool]:
+    """Read canonical fixtures through the server-only Supabase client.
+
+    The availability flag distinguishes a successful empty table from a
+    missing table, configuration, or failed request. This read-only query
+    selects only fields needed for normalization and fixture display.
+    """
+    client = _client()
+    if client is None:
+        return [], False
+    try:
+        response = (
+            client.table("cricket_fixtures")
+            .select(
+                "id,teams,format,gender,competition_type,team_level,"
+                "scheduled_start,venue,source_url,verification_status,verified_at,status"
+            )
+            .order("scheduled_start")
+            .execute()
+        )
+        rows = response.data
+        if not isinstance(rows, list):
+            logger.warning("Supabase cricket fixture read returned an invalid response shape")
+            return [], False
+        return rows, True
+    except Exception as exc:
+        # Client exceptions can contain request details; log only the type.
+        logger.warning("Supabase cricket fixture read failed (%s)", type(exc).__name__)
+        return [], False
+
+
 def insert_cricket_prediction_event(event: dict) -> str:
     """Append one verified-fixture prediction event without replacing history.
 

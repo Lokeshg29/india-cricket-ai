@@ -1,4 +1,5 @@
 import type { Upcoming } from "@/lib/cricket";
+import { isFreshFixtureVerification } from "@/lib/fixture-freshness";
 
 type FixtureFeed = {
   status: "available" | "unavailable";
@@ -49,7 +50,6 @@ export async function getFixtureFeed(): Promise<FixtureFeed> {
         || typeof item.start_time !== "string"
         || !/(Z|[+-]\d{2}:\d{2})$/.test(item.start_time)) return false;
       const kickoff = Date.parse(item.start_time);
-      const verified = Date.parse(item.verified_at as string);
       try {
         const source = new URL(item.source_url as string);
         if (!(["http:", "https:"].includes(source.protocol))) return false;
@@ -57,7 +57,7 @@ export async function getFixtureFeed(): Promise<FixtureFeed> {
         return false;
       }
       return Number.isFinite(kickoff) && kickoff > now
-        && Number.isFinite(verified) && verified <= now;
+        && isFreshFixtureVerification(item.verified_at, now);
     }).map((item) => ({
       match_id: item.match_id as string,
       opponent: item.opponent as string,
@@ -78,6 +78,7 @@ export async function getFixtureFeed(): Promise<FixtureFeed> {
       source_url: item.source_url as string,
       verified_at: item.verified_at as string,
     }));
+    if (fixtures.length === 0) return unavailable("No fresh verified fixtures are available.");
     return { status: "available", source: payload.source, reason: null, fixtures };
   } catch {
     return unavailable("The fixture service could not be reached.");
